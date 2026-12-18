@@ -1,11 +1,14 @@
 # SmarterPhone Custom
 
+[![Download Latest APK](https://img.shields.io/github/v/release/LahiruPramuditha2003/SmarterPhone-Custom-Android12?label=Download%20APK&color=2EA043&logo=android&logoColor=white)](https://github.com/LahiruPramuditha2003/SmarterPhone-Custom-Android12/releases/latest)
 [![Build APK](https://github.com/LahiruPramuditha2003/SmarterPhone-Custom-Android12/actions/workflows/build-apk.yml/badge.svg)](https://github.com/LahiruPramuditha2003/SmarterPhone-Custom-Android12/actions/workflows/build-apk.yml)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-1.9.24-7F52FF?logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4)
 
 A clean-room, open-source **minimalist retro Android launcher** built with Kotlin and Jetpack Compose. Designed for distraction-free daily use with **zero ads, zero telemetry, zero Play Billing, and zero cloud lock-in**.
+
+> **[Download the Latest APK directly from Releases](https://github.com/LahiruPramuditha2003/SmarterPhone-Custom-Android12/releases/latest)** — no GitHub account required.
 
 ---
 
