@@ -1,5 +1,10 @@
 package co.smarterphone.custom.ui
 
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,7 +60,19 @@ fun HomeScreen(
             delay(1000L)
             if (pomoRunning && pomoLeftSec > 0) {
                 pomoLeftSec--
-                if (pomoLeftSec == 0) pomoRunning = false
+                if (pomoLeftSec == 0) {
+                    pomoRunning = false
+                    runCatching {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                            vm.defaultVibrator.vibrate(VibrationEffect.createOneShot(500, VibrationEffect.DEFAULT_AMPLITUDE))
+                        } else {
+                            @Suppress("DEPRECATION")
+                            val v = context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+                            v.vibrate(VibrationEffect.createOneShot(500, VibrationEffect.DEFAULT_AMPLITUDE))
+                        }
+                    }
+                }
             }
         }
     }
@@ -72,16 +89,22 @@ fun HomeScreen(
 
     val goalMs = (settings.dailyScreenGoalMin.coerceAtLeast(15)) * 60_000L
     val budgetFrac = (usage.totalScreenMs.toFloat() / goalMs.toFloat()).coerceIn(0f, 1f)
+    val latestOnNavigate by rememberUpdatedState(onNavigate)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.paper)
             .pointerInput(Unit) {
-                detectHorizontalDragGestures { _, dragAmount ->
-                    if (dragAmount < -45f) onNavigate("apps")
-                    else if (dragAmount > 45f) onNavigate("insights")
-                }
+                var totalDrag = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { totalDrag = 0f },
+                    onHorizontalDrag = { _, dragAmount -> totalDrag += dragAmount },
+                    onDragEnd = {
+                        if (totalDrag < -110f) latestOnNavigate("apps")
+                        else if (totalDrag > 110f) latestOnNavigate("insights")
+                    }
+                )
             }
             .statusBarsPadding()
             .navigationBarsPadding()
@@ -165,6 +188,7 @@ fun HomeScreen(
                 .clip(RoundedCornerShape(3.dp))
                 .background(palette.surface)
                 .border(1.dp, palette.border, RoundedCornerShape(3.dp))
+                .clickable { onNavigate("insights") }
         ) {
             Box(
                 modifier = Modifier
@@ -229,10 +253,10 @@ fun HomeScreen(
                                                 Text(media.artist, color = palette.dim, fontFamily = font, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            Text("⏮", color = palette.ink, fontSize = 16.sp, modifier = Modifier.clickable { LiveNotificationBus.prevTrack() })
-                                            Text(if (media.isPlaying) "⏸" else "▶", color = palette.accent, fontSize = 16.sp, modifier = Modifier.clickable { LiveNotificationBus.togglePlayPause() })
-                                            Text("⏭", color = palette.ink, fontSize = 16.sp, modifier = Modifier.clickable { LiveNotificationBus.nextTrack() })
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text("⏮", color = palette.ink, fontSize = 18.sp, modifier = Modifier.clickable { LiveNotificationBus.prevTrack() }.padding(6.dp))
+                                            Text(if (media.isPlaying) "⏸" else "▶", color = palette.accent, fontSize = 18.sp, modifier = Modifier.clickable { LiveNotificationBus.togglePlayPause() }.padding(6.dp))
+                                            Text("⏭", color = palette.ink, fontSize = 18.sp, modifier = Modifier.clickable { LiveNotificationBus.nextTrack() }.padding(6.dp))
                                         }
                                     }
                                 }
@@ -249,7 +273,7 @@ fun HomeScreen(
                                     Column {
                                         Text("DEEP FOCUS POMODORO", color = palette.dim, fontFamily = font, fontSize = 11.sp)
                                         Text(
-                                            String.format("%02d:%02d", pomoLeftSec / 60, pomoLeftSec % 60),
+                                            String.format(Locale.getDefault(), "%02d:%02d", pomoLeftSec / 60, pomoLeftSec % 60),
                                             color = palette.ink, fontFamily = font, fontSize = 20.sp, fontWeight = FontWeight.SemiBold
                                         )
                                     }
@@ -336,9 +360,9 @@ fun HomeScreen(
                         }
 
                         HomeWidgetType.COUNTDOWN -> {
-                            val todayEpoch = LocalDate.now().toEpochDay()
+                            val today = LocalDate.now()
                             val next = settings.countdowns
-                                .map { it to (it.epochDay - todayEpoch) }
+                                .map { it to daysUntilCountdown(it, today) }
                                 .filter { it.second >= 0 }
                                 .minByOrNull { it.second }
                             RetroCard(palette) {
@@ -349,7 +373,8 @@ fun HomeScreen(
                                 if (next == null) {
                                     Text("No upcoming countdowns.", color = palette.dim, fontFamily = font, fontSize = 12.sp)
                                 } else {
-                                    Text("${next.first.name}: ${next.second} days left", color = palette.ink, fontFamily = font, fontSize = 13.sp)
+                                    val label = if (next.second == 0L) "Today!" else "${next.second} days left"
+                                    Text("${next.first.name}: $label", color = palette.ink, fontFamily = font, fontSize = 13.sp)
                                 }
                             }
                         }

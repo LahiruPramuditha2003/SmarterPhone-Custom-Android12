@@ -17,6 +17,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import co.smarterphone.custom.data.*
@@ -285,9 +286,18 @@ fun InsightsScreen(
                 items(usage.perApp.take(20), key = { it.packageName }) { entry ->
                     Row(
                         modifier = Modifier.fillMaxWidth().background(palette.surface).border(1.dp, palette.border).padding(12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(entry.appName, color = palette.ink, fontFamily = font, fontSize = 14.sp)
+                        Text(
+                            entry.appName,
+                            color = palette.ink,
+                            fontFamily = font,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
                         Text(formatDurationShort(entry.totalMs), color = palette.accent, fontFamily = font, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }

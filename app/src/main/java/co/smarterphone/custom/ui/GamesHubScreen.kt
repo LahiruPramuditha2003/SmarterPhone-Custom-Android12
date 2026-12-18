@@ -1,11 +1,13 @@
 package co.smarterphone.custom.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -22,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import co.smarterphone.custom.data.LauncherPalette
 import co.smarterphone.custom.data.LauncherSettings
 import kotlinx.coroutines.delay
+import java.util.ArrayDeque
 import kotlin.math.abs
 import kotlin.random.Random
 
@@ -49,13 +53,25 @@ fun GamesHubScreen(
     onBack: () -> Unit
 ) {
     var activeGame by remember { mutableStateOf<RetroGameId?>(null) }
+    val latestSettings by rememberUpdatedState(settings)
+    val latestOnUpdate by rememberUpdatedState(onUpdateSettings)
     val capSec = settings.dailyGameCapMin * 60
     val overCap = capSec > 0 && settings.gameUsedTodaySec >= capSec
+
+    BackHandler(enabled = activeGame != null) {
+        activeGame = null
+    }
 
     LaunchedEffect(activeGame) {
         while (activeGame != null) {
             delay(5000L)
-            onUpdateSettings(settings.copy(gameUsedTodaySec = settings.gameUsedTodaySec + 5))
+            val cur = latestSettings
+            val nextSec = cur.gameUsedTodaySec + 5
+            latestOnUpdate(cur.copy(gameUsedTodaySec = nextSec))
+            val limitSec = cur.dailyGameCapMin * 60
+            if (limitSec > 0 && nextSec >= limitSec) {
+                activeGame = null
+            }
         }
     }
 
@@ -109,32 +125,61 @@ fun GamesHubScreen(
 @Composable
 private fun SnakeGame(palette: LauncherPalette, font: FontFamily) {
     val grid = 16
+    fun spawnFood(body: List<Pair<Int, Int>>): Pair<Int, Int>? {
+        val occupied = body.toSet()
+        val free = buildList {
+            for (y in 0 until grid) for (x in 0 until grid) {
+                val cell = x to y
+                if (cell !in occupied) add(cell)
+            }
+        }
+        return if (free.isEmpty()) null else free.random()
+    }
+
     var snake by remember { mutableStateOf(listOf(8 to 8, 7 to 8, 6 to 8)) }
     var dir by remember { mutableStateOf(1 to 0) }
+    var lastMovedDir by remember { mutableStateOf(1 to 0) }
     var food by remember { mutableStateOf(12 to 8) }
     var alive by remember { mutableStateOf(true) }
+    var won by remember { mutableStateOf(false) }
     var score by remember { mutableStateOf(0) }
 
     LaunchedEffect(alive) {
         while (alive) {
             delay(170L)
+            lastMovedDir = dir
             val head = snake.first()
             val next = (head.first + dir.first) to (head.second + dir.second)
-            if (next.first !in 0 until grid || next.second !in 0 until grid || next in snake) {
+            val bodyToCheck = if (next == food) snake else snake.dropLast(1)
+            if (next.first !in 0 until grid || next.second !in 0 until grid || next in bodyToCheck) {
                 alive = false
             } else {
                 val ate = next == food
-                snake = if (ate) listOf(next) + snake else listOf(next) + snake.dropLast(1)
+                val updatedSnake = if (ate) listOf(next) + snake else listOf(next) + snake.dropLast(1)
+                snake = updatedSnake
                 if (ate) {
                     score += 10
-                    food = Random.nextInt(grid) to Random.nextInt(grid)
+                    val nextFood = spawnFood(updatedSnake)
+                    if (nextFood == null) {
+                        won = true
+                        alive = false
+                    } else {
+                        food = nextFood
+                    }
                 }
             }
         }
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
-        Text(if (alive) "SCORE: $score" else "GAME OVER · SCORE: $score", color = palette.ink, fontFamily = font, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            when {
+                won -> "YOU WIN! · SCORE: $score"
+                alive -> "SCORE: $score"
+                else -> "GAME OVER · SCORE: $score"
+            },
+            color = palette.ink, fontFamily = font, fontSize = 16.sp, fontWeight = FontWeight.SemiBold
+        )
         Canvas(Modifier.size(280.dp).border(2.dp, palette.ink).background(palette.surface)) {
             val cell = size.width / grid
             drawRect(palette.accent, Offset(food.first * cell, food.second * cell), Size(cell - 2f, cell - 2f))
@@ -143,15 +188,20 @@ private fun SnakeGame(palette: LauncherPalette, font: FontFamily) {
             }
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            RetroButton("▲", palette, font, modifier = Modifier.width(84.dp)) { if (dir.second != 1) dir = 0 to -1 }
+            RetroButton("▲", palette, font, modifier = Modifier.width(84.dp)) { if (lastMovedDir.second != 1) dir = 0 to -1 }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                RetroButton("◀", palette, font, modifier = Modifier.width(84.dp)) { if (dir.first != 1) dir = -1 to 0 }
+                RetroButton("◀", palette, font, modifier = Modifier.width(84.dp)) { if (lastMovedDir.first != 1) dir = -1 to 0 }
                 RetroButton(if (alive) "5" else "NEW", palette, font, filled = !alive, modifier = Modifier.width(84.dp)) {
-                    if (!alive) { snake = listOf(8 to 8, 7 to 8, 6 to 8); dir = 1 to 0; score = 0; alive = true }
+                    if (!alive) {
+                        val init = listOf(8 to 8, 7 to 8, 6 to 8)
+                        snake = init; dir = 1 to 0; lastMovedDir = 1 to 0
+                        food = spawnFood(init) ?: (12 to 8)
+                        score = 0; won = false; alive = true
+                    }
                 }
-                RetroButton("▶", palette, font, modifier = Modifier.width(84.dp)) { if (dir.first != -1) dir = 1 to 0 }
+                RetroButton("▶", palette, font, modifier = Modifier.width(84.dp)) { if (lastMovedDir.first != -1) dir = 1 to 0 }
             }
-            RetroButton("▼", palette, font, modifier = Modifier.width(84.dp)) { if (dir.second != -1) dir = 0 to 1 }
+            RetroButton("▼", palette, font, modifier = Modifier.width(84.dp)) { if (lastMovedDir.second != -1) dir = 0 to 1 }
         }
     }
 }
@@ -160,11 +210,13 @@ private fun SnakeGame(palette: LauncherPalette, font: FontFamily) {
 private fun BlocksTetrisGame(palette: LauncherPalette, font: FontFamily) {
     val cols = 10; val rows = 16
     val shapes = listOf(
-        listOf(0 to 0, 1 to 0, 2 to 0, 3 to 0),
-        listOf(0 to 0, 1 to 0, 0 to 1, 1 to 1),
-        listOf(1 to 0, 0 to 1, 1 to 1, 2 to 1),
-        listOf(0 to 0, 0 to 1, 1 to 1, 2 to 1),
-        listOf(1 to 0, 2 to 0, 0 to 1, 1 to 1)
+        listOf(0 to 0, 1 to 0, 2 to 0, 3 to 0), // I
+        listOf(0 to 0, 1 to 0, 0 to 1, 1 to 1), // O
+        listOf(1 to 0, 0 to 1, 1 to 1, 2 to 1), // T
+        listOf(0 to 0, 0 to 1, 1 to 1, 2 to 1), // J
+        listOf(2 to 0, 0 to 1, 1 to 1, 2 to 1), // L
+        listOf(1 to 0, 2 to 0, 0 to 1, 1 to 1), // S
+        listOf(0 to 0, 1 to 0, 1 to 1, 2 to 1)  // Z
     )
     var board by remember { mutableStateOf(List(rows) { BooleanArray(cols) }) }
     var piece by remember { mutableStateOf(shapes.random()) }
@@ -273,12 +325,48 @@ private fun Game2048(palette: LauncherPalette, font: FontFamily) {
         if (next != grid) { score += gained; grid = spawn(next) }
     }
 
+    fun hasMoves(g: List<Int>): Boolean {
+        if (g.any { it == 0 }) return true
+        for (r in 0 until 4) for (c in 0 until 4) {
+            val v = g[r * 4 + c]
+            if (c < 3 && g[r * 4 + c + 1] == v) return true
+            if (r < 3 && g[(r + 1) * 4 + c] == v) return true
+        }
+        return false
+    }
+
+    val gameOver = remember(grid) { !hasMoves(grid) }
+
     Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("SCORE: $score", color = palette.ink, fontFamily = font, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (gameOver) "NO MOVES · SCORE: $score" else "SCORE: $score",
+                color = if (gameOver) palette.accent else palette.ink,
+                fontFamily = font, fontSize = 18.sp, fontWeight = FontWeight.SemiBold
+            )
             RetroButton("NEW", palette, font) { grid = spawn(spawn(List(16) { 0 })); score = 0 }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(
+            modifier = Modifier.pointerInput(Unit) {
+                var dx = 0f
+                var dy = 0f
+                detectDragGestures(
+                    onDragStart = { dx = 0f; dy = 0f },
+                    onDrag = { _, dragAmount ->
+                        dx += dragAmount.x
+                        dy += dragAmount.y
+                    },
+                    onDragEnd = {
+                        if (abs(dx) > abs(dy) && abs(dx) > 40f) {
+                            move(if (dx > 0f) "R" else "L")
+                        } else if (abs(dy) > 40f) {
+                            move(if (dy > 0f) "D" else "U")
+                        }
+                    }
+                )
+            },
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             for (r in 0 until 4) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (c in 0 until 4) {
@@ -314,14 +402,36 @@ private fun MinesGame(palette: LauncherPalette, font: FontFamily) {
     var flagged by remember { mutableStateOf(emptySet<Int>()) }
     var hitMine by remember { mutableStateOf(false) }
 
-    fun adjCount(idx: Int): Int {
+    fun adjCount(idx: Int, currentMines: Set<Int> = mines): Int {
         val r = idx / n; val c = idx % n
         var cnt = 0
         for (dr in -1..1) for (dc in -1..1) {
             val nr = r + dr; val nc = c + dc
-            if (nr in 0 until n && nc in 0 until n && (nr * n + nc) in mines) cnt++
+            if (nr in 0 until n && nc in 0 until n && (nr * n + nc) in currentMines) cnt++
         }
         return cnt
+    }
+
+    fun floodReveal(startIdx: Int, currentMines: Set<Int>) {
+        val nextRev = revealed.toMutableSet()
+        val queue = ArrayDeque<Int>()
+        queue.add(startIdx)
+        while (queue.isNotEmpty()) {
+            val cur = queue.removeFirst()
+            if (cur in nextRev || cur in currentMines || cur in flagged) continue
+            nextRev.add(cur)
+            if (adjCount(cur, currentMines) == 0) {
+                val r = cur / n; val c = cur % n
+                for (dr in -1..1) for (dc in -1..1) {
+                    val nr = r + dr; val nc = c + dc
+                    if (nr in 0 until n && nc in 0 until n) {
+                        val ni = nr * n + nc
+                        if (ni !in nextRev && ni !in currentMines) queue.add(ni)
+                    }
+                }
+            }
+        }
+        revealed = nextRev
     }
 
     val won = !hitMine && revealed.size == n * n - mines.size
@@ -350,7 +460,11 @@ private fun MinesGame(palette: LauncherPalette, font: FontFamily) {
                                 .combinedClickable(
                                     onClick = {
                                         if (!hitMine && !won && idx !in flagged) {
-                                            if (idx in mines) hitMine = true else revealed = revealed + idx
+                                            val activeMines = if (revealed.isEmpty() && idx in mines) {
+                                                val safeSpot = (0 until n * n).first { it !in mines && it != idx }
+                                                (mines - idx + safeSpot).also { mines = it }
+                                            } else mines
+                                            if (idx in activeMines) hitMine = true else floodReveal(idx, activeMines)
                                         }
                                     },
                                     onLongClick = {
@@ -422,31 +536,41 @@ private fun PairsGame(palette: LauncherPalette, font: FontFamily) {
 
 @Composable
 private fun SudokuGame(palette: LauncherPalette, font: FontFamily) {
-    val solution = remember {
+    val baseSolution = remember {
         listOf(
             5,3,4,6,7,8,9,1,2, 6,7,2,1,9,5,3,4,8, 1,9,8,3,4,2,5,6,7,
             8,5,9,7,6,1,4,2,3, 4,2,6,8,5,3,7,9,1, 7,1,3,9,2,4,8,5,6,
             9,6,1,5,3,7,2,8,4, 2,8,7,4,1,9,6,3,5, 3,4,5,2,8,6,1,7,9
         )
     }
-    fun makePuzzle(): Pair<List<Int>, Set<Int>> {
-        val masked = solution.toMutableList()
+    fun makePuzzle(): Triple<List<Int>, List<Int>, Set<Int>> {
+        val perm = (1..9).shuffled()
+        val sol = baseSolution.map { perm[it - 1] }
+        val masked = sol.toMutableList()
         val fixed = mutableSetOf<Int>()
         for (i in masked.indices) {
             if (Random.nextFloat() < 0.45f) fixed.add(i) else masked[i] = 0
         }
-        return masked to fixed
+        return Triple(sol, masked, fixed)
     }
     var state by remember { mutableStateOf(makePuzzle()) }
-    var grid by remember { mutableStateOf(state.first) }
-    val fixed = state.second
+    val solution = state.first
+    var grid by remember { mutableStateOf(state.second) }
+    val fixed = state.third
     var selected by remember { mutableStateOf(-1) }
     val solved = grid == solution
 
     Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(if (solved) "SUDOKU SOLVED!" else "SUDOKU", color = palette.ink, fontFamily = font, fontWeight = FontWeight.SemiBold)
-            RetroButton("NEW", palette, font) { state = makePuzzle(); grid = state.first; selected = -1 }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RetroButton("CLR", palette, font) {
+                    if (selected in grid.indices && selected !in fixed) {
+                        val m = grid.toMutableList(); m[selected] = 0; grid = m
+                    }
+                }
+                RetroButton("NEW", palette, font) { state = makePuzzle(); grid = state.second; selected = -1 }
+            }
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             for (r in 0 until 9) {
@@ -565,25 +689,56 @@ private fun BricksGame(palette: LauncherPalette, font: FontFamily) {
 
 @Composable
 private fun RaidersGame(palette: LauncherPalette, font: FontFamily) {
+    fun spawnWave(): Set<Pair<Int, Int>> = (0 until 18).map { (it % 6) + 1 to (it / 6) + 1 }.toSet()
     var shipX by remember { mutableStateOf(4) }
     var bullet by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var raiders by remember { mutableStateOf((0 until 18).map { (it % 6) + 1 to (it / 6) + 1 }.toSet()) }
+    var raiders by remember { mutableStateOf(spawnWave()) }
+    var marchDir by remember { mutableStateOf(1) }
+    var tickCount by remember { mutableStateOf(0) }
+    var invaded by remember { mutableStateOf(false) }
     var score by remember { mutableStateOf(0) }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(140L)
+    LaunchedEffect(invaded) {
+        while (!invaded) {
+            delay(130L)
+            tickCount++
             bullet?.let { (bx, by) ->
                 val nb = bx to (by - 1)
                 if (nb in raiders) { raiders = raiders - nb; score += 20; bullet = null }
                 else if (nb.second < 0) bullet = null
                 else bullet = nb
             }
+            if (tickCount % 6 == 0 && raiders.isNotEmpty()) {
+                val hitEdge = raiders.any { (x, _) -> x + marchDir !in 0..8 }
+                val moved = if (hitEdge) {
+                    marchDir = -marchDir
+                    raiders.map { (x, y) -> x to (y + 1) }.toSet()
+                } else {
+                    raiders.map { (x, y) -> (x + marchDir) to y }.toSet()
+                }
+                raiders = moved
+                if (moved.any { (_, y) -> y >= 8 }) invaded = true
+            }
         }
     }
 
     Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceBetween) {
-        Text(if (raiders.isEmpty()) "WAVE CLEARED · SCORE $score" else "RAIDERS · SCORE $score", color = palette.ink, fontFamily = font, fontWeight = FontWeight.SemiBold)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                when {
+                    invaded -> "INVADED! · SCORE $score"
+                    raiders.isEmpty() -> "WAVE CLEARED · SCORE $score"
+                    else -> "RAIDERS · SCORE $score"
+                },
+                color = palette.ink, fontFamily = font, fontWeight = FontWeight.SemiBold
+            )
+            if (invaded || raiders.isEmpty()) {
+                RetroButton("NEW WAVE", palette, font, filled = true) {
+                    if (invaded) score = 0
+                    raiders = spawnWave(); bullet = null; marchDir = 1; invaded = false
+                }
+            }
+        }
         Canvas(Modifier.size(280.dp).border(2.dp, palette.ink).background(palette.surface)) {
             val cell = size.width / 9f
             raiders.forEach { (x, y) -> drawRect(palette.ink, Offset(x * cell + 4f, y * cell + 4f), Size(cell - 8f, cell - 8f)) }
@@ -592,7 +747,7 @@ private fun RaidersGame(palette: LauncherPalette, font: FontFamily) {
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RetroButton("◀ 4", palette, font, modifier = Modifier.weight(1f)) { shipX = (shipX - 1).coerceAtLeast(0) }
-            RetroButton("FIRE 5", palette, font, filled = true, modifier = Modifier.weight(1f)) { if (bullet == null) bullet = shipX to 7 }
+            RetroButton("FIRE 5", palette, font, filled = true, modifier = Modifier.weight(1f)) { if (!invaded && bullet == null) bullet = shipX to 7 }
             RetroButton("6 ▶", palette, font, modifier = Modifier.weight(1f)) { shipX = (shipX + 1).coerceAtMost(8) }
         }
     }

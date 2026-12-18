@@ -8,14 +8,15 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import co.smarterphone.custom.data.InstalledApp
@@ -58,16 +59,17 @@ fun AppDrawerScreen(
     ) {
         RetroTopBar("ALL APPS (${visibleApps.size})", palette, font, onBack)
 
-        OutlinedTextField(
+        RetroTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Search apps...", fontFamily = font, color = palette.dim) },
-            singleLine = true,
+            palette = palette,
+            font = font,
+            placeholder = "Search apps...",
             modifier = Modifier.fillMaxWidth().padding(12.dp)
         )
 
         Text(
-            text = "Tip: Long-press any app to pin to Essentials, Rename, Hide, or view App Info.",
+            text = "Tip: Long-press any app to pin to Essentials, set a Daily Limit, Rename, Hide, or open App Info.",
             color = palette.dim,
             fontFamily = font,
             fontSize = 11.sp,
@@ -81,6 +83,7 @@ fun AppDrawerScreen(
             items(visibleApps, key = { it.id }) { app ->
                 val displayName = settings.renamedApps[app.id] ?: app.label
                 val isEss = app.id in settings.essentials
+                val limit = settings.perAppLimitsMin[app.packageName]
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -91,11 +94,26 @@ fun AppDrawerScreen(
                             onLongClick = { selectedApp = app }
                         )
                         .padding(horizontal = 12.dp, vertical = 11.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(displayName, color = palette.ink, fontFamily = font, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    if (isEss) {
-                        Text("HOME", color = palette.accent, fontFamily = font, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        displayName,
+                        color = palette.ink,
+                        fontFamily = font,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (limit != null) {
+                            Text("${limit}m", color = palette.dim, fontFamily = font, fontSize = 11.sp)
+                        }
+                        if (isEss) {
+                            Text("HOME", color = palette.accent, fontFamily = font, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -104,32 +122,62 @@ fun AppDrawerScreen(
 
     selectedApp?.let { app ->
         val isEss = app.id in settings.essentials
+        val currentLimit = settings.perAppLimitsMin[app.packageName] ?: 0
         AlertDialog(
             onDismissRequest = { selectedApp = null },
-            title = { Text(settings.renamedApps[app.id] ?: app.label, fontFamily = font) },
+            containerColor = palette.surface,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink,
+            title = { Text(settings.renamedApps[app.id] ?: app.label, fontFamily = font, color = palette.ink) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RetroButton(if (isEss) "Remove from Essentials" else "Add to Essentials (max 12)", palette, font, filled = !isEss) {
+                    RetroButton(
+                        if (isEss) "Remove from Essentials" else "Add to Essentials (max 12)",
+                        palette, font, filled = !isEss, modifier = Modifier.fillMaxWidth()
+                    ) {
                         val next = if (isEss) settings.essentials - app.id else (settings.essentials + app.id).take(12)
                         onUpdateSettings(settings.copy(essentials = next))
                         selectedApp = null
                     }
-                    RetroButton("Rename App", palette, font) {
+                    Text(
+                        "DAILY LIMIT (TRIGGERS 8-DIGIT FOCUS CODE)",
+                        color = palette.dim,
+                        fontFamily = font,
+                        fontSize = 10.sp
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(0, 15, 30, 60).forEach { mins ->
+                            RetroButton(
+                                label = if (mins == 0) "OFF" else "${mins}m",
+                                palette = palette,
+                                font = font,
+                                filled = currentLimit == mins,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                val nextLimits = settings.perAppLimitsMin.toMutableMap()
+                                if (mins == 0) nextLimits.remove(app.packageName) else nextLimits[app.packageName] = mins
+                                onUpdateSettings(settings.copy(perAppLimitsMin = nextLimits))
+                            }
+                        }
+                    }
+                    RetroButton("Rename App", palette, font, modifier = Modifier.fillMaxWidth()) {
                         renameText = settings.renamedApps[app.id] ?: app.label
                         showRenameDialog = true
                     }
-                    RetroButton("Hide App", palette, font) {
+                    RetroButton("Hide App", palette, font, modifier = Modifier.fillMaxWidth()) {
                         onUpdateSettings(settings.copy(hiddenApps = settings.hiddenApps + app.id, essentials = settings.essentials - app.id))
                         selectedApp = null
                     }
-                    RetroButton("Android App Info", palette, font) {
+                    RetroButton("Android App Info", palette, font, modifier = Modifier.fillMaxWidth()) {
                         SystemRepos.openAppInfo(context, app.packageName)
                         selectedApp = null
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { selectedApp = null }) { Text("Close", fontFamily = font) }
+                TextButton(onClick = { selectedApp = null }) {
+                    Text("Close", fontFamily = font, color = palette.accent)
+                }
             }
         )
     }
@@ -138,13 +186,18 @@ fun AppDrawerScreen(
         val app = selectedApp!!
         AlertDialog(
             onDismissRequest = { showRenameDialog = false; selectedApp = null },
-            title = { Text("Rename App", fontFamily = font) },
+            containerColor = palette.surface,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink,
+            title = { Text("Rename App", fontFamily = font, color = palette.ink) },
             text = {
-                OutlinedTextField(
+                RetroTextField(
                     value = renameText,
                     onValueChange = { renameText = it.take(20) },
-                    singleLine = true,
-                    placeholder = { Text("Leave blank for original name") }
+                    palette = palette,
+                    font = font,
+                    placeholder = "Leave blank for original name",
+                    modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
@@ -154,10 +207,12 @@ fun AppDrawerScreen(
                     onUpdateSettings(settings.copy(renamedApps = map))
                     showRenameDialog = false
                     selectedApp = null
-                }) { Text("Save") }
+                }) { Text("Save", fontFamily = font, color = palette.accent) }
             },
             dismissButton = {
-                TextButton(onClick = { showRenameDialog = false; selectedApp = null }) { Text("Cancel") }
+                TextButton(onClick = { showRenameDialog = false; selectedApp = null }) {
+                    Text("Cancel", fontFamily = font, color = palette.dim)
+                }
             }
         )
     }

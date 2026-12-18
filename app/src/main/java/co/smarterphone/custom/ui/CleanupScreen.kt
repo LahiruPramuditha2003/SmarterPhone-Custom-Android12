@@ -12,15 +12,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import co.smarterphone.custom.data.*
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun CleanupScreen(
@@ -28,15 +31,18 @@ fun CleanupScreen(
     usage: DailyUsageSummary,
     palette: LauncherPalette,
     font: FontFamily,
+    resumeTick: Int = 0,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var vitals by remember { mutableStateOf(SystemRepos.readSystemVitals(context)) }
+    var vitals by remember(resumeTick) { mutableStateOf(SystemRepos.readSystemVitals(context)) }
     var junkFiles by remember { mutableStateOf<List<JunkFileEntry>>(emptyList()) }
     var scanning by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf("Tap SCAN STORAGE to find large files, old APKs, temp files & empty folders.") }
-    val hasAllFiles = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager() else true
+    val hasAllFiles = remember(resumeTick) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager() else true
+    }
 
     val unusedApps = remember(apps, usage.unused30dPackages) {
         apps.filter { it.packageName in usage.unused30dPackages }.take(25)
@@ -60,7 +66,7 @@ fun CleanupScreen(
                     Text("LIVE SYSTEM VITALS", color = palette.dim, fontFamily = font, fontSize = 11.sp)
                     Spacer(Modifier.height(6.dp))
                     Text("RAM Free: ${vitals.availRamMb} MB / ${vitals.totalRamMb} MB", color = palette.ink, fontFamily = font, fontSize = 13.sp)
-                    Text(String.format("Storage Free: %.1f GB / %.1f GB", vitals.freeStorageGb, vitals.totalStorageGb), color = palette.ink, fontFamily = font, fontSize = 13.sp)
+                    Text(String.format(Locale.getDefault(), "Storage Free: %.1f GB / %.1f GB", vitals.freeStorageGb, vitals.totalStorageGb), color = palette.ink, fontFamily = font, fontSize = 13.sp)
                     Text("Battery: ${vitals.batteryPct}%", color = palette.ink, fontFamily = font, fontSize = 13.sp)
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -86,12 +92,14 @@ fun CleanupScreen(
                             }
                         }
                         RetroButton(if (scanning) "SCANNING..." else "SCAN STORAGE", palette, font, filled = hasAllFiles) {
-                            scope.launch {
-                                scanning = true
-                                junkFiles = SystemRepos.scanJunkFiles()
-                                val total = junkFiles.sumOf { it.sizeBytes }
-                                statusMsg = "Found ${junkFiles.size} items (${formatBytes(total)})."
-                                scanning = false
+                            if (!scanning) {
+                                scope.launch {
+                                    scanning = true
+                                    junkFiles = SystemRepos.scanJunkFiles()
+                                    val total = junkFiles.sumOf { it.sizeBytes }
+                                    statusMsg = "Found ${junkFiles.size} items (${formatBytes(total)})."
+                                    scanning = false
+                                }
                             }
                         }
                     }
@@ -101,16 +109,22 @@ fun CleanupScreen(
             items(junkFiles, key = { it.path }) { item ->
                 Row(
                     modifier = Modifier.fillMaxWidth().background(palette.surface).border(1.dp, palette.border).padding(10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(item.name, color = palette.ink, fontFamily = font, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(item.name, color = palette.ink, fontFamily = font, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${item.category} · ${formatBytes(item.sizeBytes)}", color = palette.dim, fontFamily = font, fontSize = 11.sp)
                     }
                     RetroButton("DELETE", palette, font) {
-                        if (File(item.path).delete()) {
-                            junkFiles = junkFiles.filterNot { it.path == item.path }
+                        val deleted = runCatching { File(item.path).delete() }.getOrDefault(false)
+                        if (deleted) {
+                            val remaining = junkFiles.filterNot { it.path == item.path }
+                            junkFiles = remaining
                             vitals = SystemRepos.readSystemVitals(context)
+                            statusMsg = "Deleted ${item.name}. ${remaining.size} items left (${formatBytes(remaining.sumOf { it.sizeBytes })})."
+                        } else {
+                            statusMsg = "Could not delete ${item.name} (grant All Files Access if needed)."
                         }
                     }
                 }
@@ -122,15 +136,24 @@ fun CleanupScreen(
 
             if (!usage.hasPermission) {
                 item {
-                    Text("Grant Usage Access in Insights to audit unused apps.", color = palette.dim, fontFamily = font, fontSize = 12.sp)
+                    Text("Grant Usage Access in Insights or Settings to audit unused apps.", color = palette.dim, fontFamily = font, fontSize = 12.sp)
                 }
             } else {
                 items(unusedApps, key = { it.id }) { app ->
                     Row(
                         modifier = Modifier.fillMaxWidth().background(palette.surface).border(1.dp, palette.border).padding(10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(app.label, color = palette.ink, fontFamily = font, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Text(
+                            app.label,
+                            color = palette.ink,
+                            fontFamily = font,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             RetroButton("CACHE", palette, font) { SystemRepos.openAppInfo(context, app.packageName) }
                             RetroButton("REMOVE", palette, font) { SystemRepos.requestUninstall(context, app.packageName) }

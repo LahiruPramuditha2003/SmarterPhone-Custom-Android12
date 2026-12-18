@@ -7,10 +7,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -27,6 +30,7 @@ fun SettingsScreen(
     palette: LauncherPalette,
     font: FontFamily,
     cities: List<CityZone>,
+    resumeTick: Int = 0,
     onUpdateSettings: (LauncherSettings) -> Unit,
     onNavigate: (String) -> Unit,
     onBack: () -> Unit
@@ -37,6 +41,11 @@ fun SettingsScreen(
     var cityQuery by remember { mutableStateOf("") }
     var backupMsg by remember { mutableStateOf("") }
     var importText by remember { mutableStateOf("") }
+    var showResetConfirm by remember { mutableStateOf(false) }
+
+    val isDefaultHome = remember(resumeTick) { SystemRepos.isDefaultHomeLauncher(context) }
+    val hasUsage = remember(resumeTick) { SystemRepos.hasUsageAccess(context) }
+    val hasNotif = remember(resumeTick) { SystemRepos.hasNotificationAccess(context) }
 
     Column(Modifier.fillMaxSize().background(palette.paper).statusBarsPadding().navigationBarsPadding()) {
         RetroTopBar("SETTINGS", palette, font, onBack)
@@ -93,7 +102,7 @@ fun SettingsScreen(
 
                     item {
                         RetroCard(palette) {
-                            Text("ALL THEMES (UNLOCKED)", color = palette.dim, fontFamily = font, fontSize = 11.sp)
+                            Text("ALL THEMES", color = palette.dim, fontFamily = font, fontSize = 11.sp)
                             Spacer(Modifier.height(6.dp))
                             LauncherThemeId.entries.forEach { t ->
                                 Row(
@@ -119,24 +128,29 @@ fun SettingsScreen(
                             RetroCard(palette) {
                                 Text("CUSTOM HEX THEME STUDIO", color = palette.dim, fontFamily = font, fontSize = 11.sp)
                                 Spacer(Modifier.height(6.dp))
-                                OutlinedTextField(
+                                HexColorRow(
+                                    label = "Paper Hex (e.g. #0E1117)",
                                     value = settings.customPaperHex,
-                                    onValueChange = { onUpdateSettings(settings.copy(customPaperHex = it)) },
-                                    label = { Text("Paper Hex (e.g. #0E1117)") },
-                                    singleLine = true, modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
+                                    preview = ThemeEngine.parseHex(settings.customPaperHex, Color(0xFF121212)),
+                                    palette = palette,
+                                    font = font
+                                ) { onUpdateSettings(settings.copy(customPaperHex = it)) }
+                                Spacer(Modifier.height(6.dp))
+                                HexColorRow(
+                                    label = "Ink Hex (e.g. #E6EDF3)",
                                     value = settings.customInkHex,
-                                    onValueChange = { onUpdateSettings(settings.copy(customInkHex = it)) },
-                                    label = { Text("Ink Hex (e.g. #E6EDF3)") },
-                                    singleLine = true, modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedTextField(
+                                    preview = ThemeEngine.parseHex(settings.customInkHex, Color(0xFFEEEEEE)),
+                                    palette = palette,
+                                    font = font
+                                ) { onUpdateSettings(settings.copy(customInkHex = it)) }
+                                Spacer(Modifier.height(6.dp))
+                                HexColorRow(
+                                    label = "Accent Hex (e.g. #58A6FF)",
                                     value = settings.customAccentHex,
-                                    onValueChange = { onUpdateSettings(settings.copy(customAccentHex = it)) },
-                                    label = { Text("Accent Hex (e.g. #58A6FF)") },
-                                    singleLine = true, modifier = Modifier.fillMaxWidth()
-                                )
+                                    preview = ThemeEngine.parseHex(settings.customAccentHex, Color(0xFF4D82FF)),
+                                    palette = palette,
+                                    font = font
+                                ) { onUpdateSettings(settings.copy(customAccentHex = it)) }
                             }
                         }
                     }
@@ -181,15 +195,17 @@ fun SettingsScreen(
                             Text("DAILY HABITS (3 SLOTS)", color = palette.dim, fontFamily = font, fontSize = 11.sp)
                             Spacer(Modifier.height(6.dp))
                             settings.habits.forEachIndexed { idx, h ->
-                                OutlinedTextField(
+                                RetroTextField(
                                     value = h.name,
                                     onValueChange = { txt ->
                                         val next = settings.habits.toMutableList()
                                         next[idx] = h.copy(name = txt)
                                         onUpdateSettings(settings.copy(habits = next))
                                     },
-                                    label = { Text("Habit ${idx + 1}") },
-                                    singleLine = true, modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                                    palette = palette,
+                                    font = font,
+                                    label = "Habit ${idx + 1}",
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
                                 )
                             }
                         }
@@ -234,6 +250,7 @@ fun SettingsScreen(
                             Text("DAILY BUDGETS", color = palette.dim, fontFamily = font, fontSize = 11.sp)
                             Spacer(Modifier.height(6.dp))
                             Text("Screen-Time Goal: ${settings.dailyScreenGoalMin} min/day", color = palette.ink, fontFamily = font, fontSize = 13.sp)
+                            Spacer(Modifier.height(4.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf(60, 90, 120, 180).forEach { m ->
                                     RetroButton("${m}m", palette, font, filled = settings.dailyScreenGoalMin == m, modifier = Modifier.weight(1f)) {
@@ -241,8 +258,9 @@ fun SettingsScreen(
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(10.dp))
                             Text("Retro Game Time Guard: ${if (settings.dailyGameCapMin == 0) "Off" else "${settings.dailyGameCapMin}m/day"}", color = palette.ink, fontFamily = font, fontSize = 13.sp)
+                            Spacer(Modifier.height(4.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf(0, 15, 20, 30).forEach { m ->
                                     RetroButton(if (m == 0) "OFF" else "${m}m", palette, font, filled = settings.dailyGameCapMin == m, modifier = Modifier.weight(1f)) {
@@ -292,17 +310,33 @@ fun SettingsScreen(
                         RetroCard(palette) {
                             Text("WORLD CLOCK TIME ZONES (OFFLINE DB)", color = palette.dim, fontFamily = font, fontSize = 11.sp)
                             Spacer(Modifier.height(4.dp))
+                            Text("TZ1 (Main): ${settings.tz1.ifBlank { "Device Local" }}", color = palette.ink, fontFamily = font, fontSize = 12.sp)
                             Text("TZ2: ${settings.tz2.ifBlank { "None" }} · TZ3: ${settings.tz3.ifBlank { "None" }}", color = palette.ink, fontFamily = font, fontSize = 12.sp)
-                            OutlinedTextField(value = cityQuery, onValueChange = { cityQuery = it }, placeholder = { Text("Search city (e.g. Tokyo, London)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Spacer(Modifier.height(6.dp))
+                            RetroTextField(
+                                value = cityQuery,
+                                onValueChange = { cityQuery = it },
+                                palette = palette,
+                                font = font,
+                                placeholder = "Search city (e.g. Tokyo, London, Colombo)",
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             if (cityQuery.length >= 2) {
                                 cities.filter { it.city.contains(cityQuery, true) || it.country.contains(cityQuery, true) }.take(5).forEach { c ->
-                                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text("${c.city}, ${c.country}", color = palette.ink, fontFamily = font, fontSize = 12.sp, modifier = Modifier.weight(1f))
                                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            RetroButton("TZ1", palette, font) { onUpdateSettings(settings.copy(tz1 = c.zoneId)); cityQuery = "" }
                                             RetroButton("TZ2", palette, font) { onUpdateSettings(settings.copy(tz2 = c.zoneId)); cityQuery = "" }
                                             RetroButton("TZ3", palette, font) { onUpdateSettings(settings.copy(tz3 = c.zoneId)); cityQuery = "" }
                                         }
                                     }
+                                }
+                            }
+                            if (settings.tz1.isNotBlank() || settings.tz2.isNotBlank() || settings.tz3.isNotBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                RetroButton("CLEAR EXTRA TIME ZONES", palette, font, modifier = Modifier.fillMaxWidth()) {
+                                    onUpdateSettings(settings.copy(tz1 = "", tz2 = "", tz3 = ""))
                                 }
                             }
                         }
@@ -310,19 +344,28 @@ fun SettingsScreen(
 
                     item {
                         RetroCard(palette) {
-                            Text("ANDROID 12 PERMISSIONS & DEFAULT HOME", color = palette.dim, fontFamily = font, fontSize = 11.sp)
+                            Text("ANDROID PERMISSIONS & DEFAULT HOME", color = palette.dim, fontFamily = font, fontSize = 11.sp)
                             Spacer(Modifier.height(6.dp))
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                RetroButton("SET AS DEFAULT HOME LAUNCHER", palette, font, filled = true, modifier = Modifier.fillMaxWidth()) {
+                                RetroButton(
+                                    label = if (isDefaultHome) "DEFAULT HOME LAUNCHER [ACTIVE]" else "SET AS DEFAULT HOME LAUNCHER",
+                                    palette = palette, font = font, filled = !isDefaultHome, modifier = Modifier.fillMaxWidth()
+                                ) {
                                     context.startActivity(Intent(Settings.ACTION_HOME_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                 }
-                                RetroButton("USAGE ACCESS (SCREEN TIME)", palette, font, modifier = Modifier.fillMaxWidth()) {
+                                RetroButton(
+                                    label = if (hasUsage) "USAGE ACCESS [GRANTED]" else "GRANT USAGE ACCESS (SCREEN TIME)",
+                                    palette = palette, font = font, filled = !hasUsage, modifier = Modifier.fillMaxWidth()
+                                ) {
                                     context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                 }
-                                RetroButton("NOTIFICATION ACCESS (PAGER & MEDIA)", palette, font, modifier = Modifier.fillMaxWidth()) {
+                                RetroButton(
+                                    label = if (hasNotif) "NOTIFICATION ACCESS [GRANTED]" else "GRANT NOTIFICATION ACCESS (PAGER)",
+                                    palette = palette, font = font, filled = !hasNotif, modifier = Modifier.fillMaxWidth()
+                                ) {
                                     context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                 }
-                                RetroButton("PHONE SETTINGS", palette, font, modifier = Modifier.fillMaxWidth()) {
+                                RetroButton("ANDROID SYSTEM SETTINGS", palette, font, modifier = Modifier.fillMaxWidth()) {
                                     context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                                 }
                             }
@@ -339,17 +382,91 @@ fun SettingsScreen(
                                 backupMsg = "Settings JSON copied to clipboard!"
                             }
                             Spacer(Modifier.height(6.dp))
-                            OutlinedTextField(value = importText, onValueChange = { importText = it }, placeholder = { Text("Paste JSON backup here") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
+                            RetroTextField(
+                                value = importText,
+                                onValueChange = { importText = it },
+                                palette = palette,
+                                font = font,
+                                placeholder = "Paste JSON backup here",
+                                singleLine = false,
+                                maxLines = 3,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                             Spacer(Modifier.height(6.dp))
                             RetroButton("RESTORE FROM JSON", palette, font, modifier = Modifier.fillMaxWidth()) {
                                 val parsed = store.importJson(importText)
                                 if (parsed != null) { onUpdateSettings(parsed); backupMsg = "Restored successfully!" }
                                 else backupMsg = "Invalid JSON."
                             }
+                            Spacer(Modifier.height(8.dp))
+                            RetroButton("RESET ALL SETTINGS", palette, font, modifier = Modifier.fillMaxWidth()) {
+                                showResetConfirm = true
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            containerColor = palette.surface,
+            titleContentColor = palette.ink,
+            textContentColor = palette.ink,
+            title = { Text("Reset All Settings?", fontFamily = font, color = palette.ink) },
+            text = {
+                Text(
+                    "This clears your theme, pinned essentials, habits, checklist, notes, and countdowns back to defaults.",
+                    fontFamily = font,
+                    color = palette.dim,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onUpdateSettings(store.resetAll())
+                    backupMsg = "Settings reset to defaults."
+                    showResetConfirm = false
+                }) { Text("Reset", fontFamily = font, color = palette.accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) {
+                    Text("Cancel", fontFamily = font, color = palette.dim)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun HexColorRow(
+    label: String,
+    value: String,
+    preview: Color,
+    palette: LauncherPalette,
+    font: FontFamily,
+    onValueChange: (String) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .background(preview)
+                .border(1.dp, palette.border)
+        )
+        RetroTextField(
+            value = value,
+            onValueChange = onValueChange,
+            palette = palette,
+            font = font,
+            label = label,
+            modifier = Modifier.weight(1f)
+        )
     }
 }

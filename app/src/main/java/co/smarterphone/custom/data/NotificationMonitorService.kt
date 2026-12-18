@@ -10,6 +10,7 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.time.LocalDate
 
 data class PagerMessage(
     val key: String,
@@ -33,10 +34,12 @@ object LiveNotificationBus {
 
     private val _todayCount = MutableStateFlow(0)
     val todayCount: StateFlow<Int> = _todayCount
+    private var countDate: LocalDate = LocalDate.now()
 
     private val _media = MutableStateFlow(MediaNowPlaying())
     val media: StateFlow<MediaNowPlaying> = _media
 
+    @Volatile
     var activeController: MediaController? = null
 
     fun updateMessages(list: List<PagerMessage>) {
@@ -44,7 +47,21 @@ object LiveNotificationBus {
     }
 
     fun incrementCount() {
-        _todayCount.value = _todayCount.value + 1
+        val today = LocalDate.now()
+        if (today != countDate) {
+            countDate = today
+            _todayCount.value = 1
+        } else {
+            _todayCount.value = _todayCount.value + 1
+        }
+    }
+
+    fun ensureDateCurrent() {
+        val today = LocalDate.now()
+        if (today != countDate) {
+            countDate = today
+            _todayCount.value = 0
+        }
     }
 
     fun updateMedia(m: MediaNowPlaying, ctrl: MediaController?) {
@@ -64,13 +81,39 @@ object LiveNotificationBus {
 }
 
 class NotificationMonitorService : NotificationListenerService() {
+    private var observedController: MediaController? = null
+    private var sessionsListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
+
+    private val controllerCallback = object : MediaController.Callback() {
+        override fun onPlaybackStateChanged(state: PlaybackState?) {
+            observedController?.let { publishController(it) }
+        }
+
+        override fun onMetadataChanged(metadata: MediaMetadata?) {
+            observedController?.let { publishController(it) }
+        }
+    }
+
     override fun onListenerConnected() {
         super.onListenerConnected()
+        registerMediaSessionListener()
         refreshAll()
     }
 
+    override fun onListenerDisconnected() {
+        unregisterMediaSessionListener()
+        super.onListenerDisconnected()
+    }
+
+    override fun onDestroy() {
+        unregisterMediaSessionListener()
+        super.onDestroy()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        LiveNotificationBus.incrementCount()
+        if (sbn != null && !sbn.isOngoing) {
+            LiveNotificationBus.incrementCount()
+        }
         refreshAll()
     }
 
@@ -78,7 +121,61 @@ class NotificationMonitorService : NotificationListenerService() {
         refreshAll()
     }
 
+    private fun registerMediaSessionListener() {
+        runCatching {
+            val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+            val cn = ComponentName(this, NotificationMonitorService::class.java)
+            val listener = MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
+                bindBestController(controllers.orEmpty())
+            }
+            sessionsListener?.let { runCatching { msm.removeOnActiveSessionsChangedListener(it) } }
+            sessionsListener = listener
+            msm.addOnActiveSessionsChangedListener(listener, cn)
+        }
+    }
+
+    private fun unregisterMediaSessionListener() {
+        runCatching {
+            observedController?.unregisterCallback(controllerCallback)
+            observedController = null
+            sessionsListener?.let { listener ->
+                val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+                msm.removeOnActiveSessionsChangedListener(listener)
+            }
+            sessionsListener = null
+        }
+    }
+
+    private fun bindBestController(sessions: List<MediaController>) {
+        val ctrl = sessions.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+            ?: sessions.firstOrNull()
+        if (observedController?.sessionToken != ctrl?.sessionToken) {
+            runCatching { observedController?.unregisterCallback(controllerCallback) }
+            observedController = ctrl
+            runCatching { ctrl?.registerCallback(controllerCallback) }
+        }
+        if (ctrl != null) {
+            publishController(ctrl)
+        } else {
+            LiveNotificationBus.updateMedia(MediaNowPlaying(), null)
+        }
+    }
+
+    private fun publishController(ctrl: MediaController) {
+        val meta = ctrl.metadata
+        LiveNotificationBus.updateMedia(
+            MediaNowPlaying(
+                title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty(),
+                artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty(),
+                isPlaying = ctrl.playbackState?.state == PlaybackState.STATE_PLAYING,
+                packageName = ctrl.packageName
+            ),
+            ctrl
+        )
+    }
+
     private fun refreshAll() {
+        LiveNotificationBus.ensureDateCurrent()
         val pm = packageManager
         val items = runCatching {
             activeNotifications?.filter { !it.isOngoing }?.map { sbn ->
@@ -101,22 +198,7 @@ class NotificationMonitorService : NotificationListenerService() {
         runCatching {
             val msm = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             val sessions = msm.getActiveSessions(ComponentName(this, NotificationMonitorService::class.java))
-            val ctrl = sessions.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
-                ?: sessions.firstOrNull()
-            if (ctrl != null) {
-                val meta = ctrl.metadata
-                LiveNotificationBus.updateMedia(
-                    MediaNowPlaying(
-                        title = meta?.getString(MediaMetadata.METADATA_KEY_TITLE).orEmpty(),
-                        artist = meta?.getString(MediaMetadata.METADATA_KEY_ARTIST).orEmpty(),
-                        isPlaying = ctrl.playbackState?.state == PlaybackState.STATE_PLAYING,
-                        packageName = ctrl.packageName
-                    ),
-                    ctrl
-                )
-            } else {
-                LiveNotificationBus.updateMedia(MediaNowPlaying(), null)
-            }
+            bindBestController(sessions)
         }
     }
 }

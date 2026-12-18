@@ -23,6 +23,19 @@ data class ChecklistItem(val id: String, val text: String, val done: Boolean = f
 data class NoteItem(val id: String, val body: String, val updatedAt: Long = System.currentTimeMillis())
 data class CountdownItem(val id: String, val name: String, val epochDay: Long, val yearly: Boolean = false)
 
+fun daysUntilCountdown(item: CountdownItem, today: LocalDate = LocalDate.now()): Long {
+    if (!item.yearly) return item.epochDay - today.toEpochDay()
+    val target = LocalDate.ofEpochDay(item.epochDay)
+    var next = runCatching { target.withYear(today.year) }
+        .getOrElse { LocalDate.of(today.year, target.month, 28) }
+    if (next.isBefore(today)) {
+        val nextYear = today.year + 1
+        next = runCatching { target.withYear(nextYear) }
+            .getOrElse { LocalDate.of(nextYear, target.month, 28) }
+    }
+    return next.toEpochDay() - today.toEpochDay()
+}
+
 data class LauncherSettings(
     val themeId: LauncherThemeId = LauncherThemeId.PAPER,
     val darkMode: Boolean = false,
@@ -101,9 +114,9 @@ class PrefsStore(context: Context) {
         return LauncherSettings()
     }
 
-    private fun archiveMidnightChecklist(s: LauncherSettings): LauncherSettings {
+    fun applyDailyRollover(s: LauncherSettings): LauncherSettings {
         val today = LocalDate.now().toString()
-        if (s.lastArchiveDay == today) return s
+        if (s.lastArchiveDay == today && s.gameUsedDate == today) return s
         val stillActive = s.checklist.filter { !it.done || it.doneDate == today }
         val newlyArchived = s.checklist.filter { it.done && it.doneDate != today }
         val updated = s.copy(
@@ -116,6 +129,8 @@ class PrefsStore(context: Context) {
         save(updated)
         return updated
     }
+
+    private fun archiveMidnightChecklist(s: LauncherSettings): LauncherSettings = applyDailyRollover(s)
 
     private fun toJson(s: LauncherSettings): JSONObject = JSONObject().apply {
         put("themeId", s.themeId.name)
@@ -189,9 +204,13 @@ class PrefsStore(context: Context) {
         j.optJSONObject("perAppLimitsMin")?.let { obj ->
             obj.keys().forEach { k -> limits[k] = obj.optInt(k, 30) }
         }
-        val widgets = strList("activeWidgets").mapNotNull { name ->
-            runCatching { HomeWidgetType.valueOf(name) }.getOrNull()
-        }.ifEmpty { listOf(HomeWidgetType.QUICK_STRIP, HomeWidgetType.CALENDAR, HomeWidgetType.HABITS) }
+        val widgets = if (j.has("activeWidgets")) {
+            strList("activeWidgets").mapNotNull { name ->
+                runCatching { HomeWidgetType.valueOf(name) }.getOrNull()
+            }
+        } else {
+            listOf(HomeWidgetType.QUICK_STRIP, HomeWidgetType.CALENDAR, HomeWidgetType.HABITS)
+        }
 
         val habits = j.optJSONArray("habits")?.let { arr ->
             (0 until arr.length()).map { i ->
